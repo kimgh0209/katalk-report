@@ -39,6 +39,13 @@ label{display:block;font-size:14px;color:var(--soft);margin-bottom:4px}
 #symbols [aria-pressed=true]{border:2px solid var(--ink)}
 .topic{margin-bottom:22px}.topic textarea{min-height:170px}
 .topicHead{display:flex;align-items:center;gap:8px;background:light-dark(#eef0f2,#2a2e33);border-radius:8px;padding:6px 4px 6px 12px;margin-bottom:8px}
+.addPhoto{width:100%;margin-top:8px}
+.photos{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}
+.photos:empty{display:none}
+.photos div{position:relative}
+.photos img{display:block;width:100%;aspect-ratio:1;object-fit:cover;border-radius:6px}
+.photos button{position:absolute;top:0;right:0;width:44px;height:44px;min-height:0;padding:0;border:0;background:none}
+.photos button::before{content:"×";display:block;width:28px;height:28px;margin:4px 4px 0 auto;border-radius:50%;background:rgba(0,0,0,.72);color:#fff;font-size:20px;line-height:27px}
 .topicHead span{font-size:20px;color:light-dark(#d3202f,#ff7b7b)}
 .topicHead input{flex:1;font-weight:700}
 .topicHead button{border:0;background:none;color:var(--soft);font-size:14px;padding:0 8px}
@@ -114,7 +121,7 @@ const TYPES = { '업무': '일일 업무보고', '이슈': '이슈 보고' };
 const KEY = 'katalk-report-v1';
 const today = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
 const SYMBOLS = ['■', '★', '◆', '●', '※', '🚨'];
-const fresh = type => ({ title: TYPES[type], topics: [{ name: '', text: '' }] });
+const fresh = type => ({ title: TYPES[type], topics: [{ name: '', text: '', photos: [] }] });
 let state = { type: '업무', author: '', reports: {} };
 let opened = today(), date = opened; // 날짜는 항상 오늘로 시작
 let undo = null;
@@ -124,6 +131,7 @@ function report() {
   const join = sections => (sections || []).map(x => x.text.trim()).filter(Boolean).join('\n');
   if (!r.topics) { r.topics = [{ name: '', text: join(r.sections) }]; delete r.sections; }
   for (const t of r.topics) if (t.text === undefined) { t.text = join(t.sections); delete t.sections; }
+  for (const t of r.topics) t.photos ||= [];
   r.symbol ||= SYMBOLS[0];
   return r;
 }
@@ -161,6 +169,46 @@ function renderForm() {
   $('sections').replaceChildren(...report().topics.map(topicForm));
   document.querySelectorAll('#sections textarea').forEach(fit);
 }
+// ---- 사진 보관 (이 휴대폰의 브라우저 안에만 저장) ----
+const photos = new Map(); // id → 줄여 놓은 사진
+let picking = false; // 사진을 고르는 동안에는 자동 새로고침을 막음
+const idb = new Promise((ok, no) => {
+  const q = indexedDB.open('katalk-report', 1);
+  q.onupgradeneeded = () => q.result.createObjectStore('photos');
+  q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error);
+});
+const store = (mode, run) => idb.then(db => new Promise((ok, no) => {
+  const tx = db.transaction('photos', mode), q = run(tx.objectStore('photos'));
+  tx.oncomplete = () => ok(q.result); tx.onerror = tx.onabort = () => no(tx.error);
+}));
+// decode()는 화면이 가려져 있으면 끝나지 않을 수 있어 onload를 사용
+const openImage = src => new Promise((ok, no) => {
+  const img = new Image();
+  img.onload = () => ok(img); img.onerror = () => no(new Error('image'));
+  img.src = src;
+});
+async function addPhoto(blob) {
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = await openImage(url), k = Math.min(1, 1400 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    const x = c.getContext('2d');
+    x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+    const data = c.toDataURL('image/jpeg', .85), id = Date.now() + '-' + Math.random().toString(36).slice(2);
+    photos.set(id, await openImage(data));
+    await store('readwrite', o => o.put(data, id)).catch(() => {}); // 저장이 안 되면 열려 있는 동안만 유지
+    return id;
+  } finally { URL.revokeObjectURL(url); }
+}
+async function loadPhotos() {
+  const used = new Set(Object.values(state.reports).flatMap(r => r.topics || []).flatMap(t => t.photos || []));
+  for (const id of await store('readonly', o => o.getAllKeys())) {
+    if (used.has(id)) photos.set(id, await openImage(await store('readonly', o => o.get(id))));
+    else await store('readwrite', o => o.delete(id)); // 지운 사진 정리
+  }
+  if (photos.size) renderForm();
+}
 function topicForm(topic, t) {
   const box = document.createElement('div'); box.className = 'topic';
   const head = document.createElement('div'); head.className = 'topicHead';
@@ -180,7 +228,32 @@ function topicForm(topic, t) {
   text.id = 'text-' + t; text.value = topic.text; text.placeholder = '내용을 적으세요';
   text.setAttribute('aria-label', (topic.name + ' 내용').trim());
   text.oninput = () => { topic.text = text.value; fit(text); changed(); };
-  box.append(head, text);
+  const list = document.createElement('div'); list.className = 'photos';
+  topic.photos.forEach((id, i) => {
+    if (!photos.has(id)) return;
+    const cell = document.createElement('div'), img = document.createElement('img'), del = document.createElement('button');
+    img.src = photos.get(id).src; img.alt = `${topic.name} 사진 ${i + 1}`.trim();
+    del.setAttribute('aria-label', `${img.alt} 삭제`);
+    del.onclick = () => undoable('사진을 삭제했습니다.', () => topic.photos.splice(i, 1));
+    cell.append(img, del); list.append(cell);
+  });
+  const input = document.createElement('input');
+  input.type = 'file'; input.accept = 'image/*'; input.multiple = true; input.hidden = true;
+  const add = document.createElement('button');
+  add.className = 'addPhoto'; add.textContent = '사진 추가';
+  add.setAttribute('aria-label', `${topic.name} 사진 추가`.trim());
+  add.onclick = () => { picking = true; input.click(); };
+  input.oncancel = () => { picking = false; };
+  input.onchange = async () => {
+    add.disabled = true; add.textContent = '사진을 넣는 중';
+    let failed = 0;
+    for (const f of input.files) {
+      try { topic.photos.push(await addPhoto(f)); } catch (e) { failed++; }
+    }
+    picking = false; changed(); renderForm();
+    if (failed) $('photoStatus').textContent = `사진 ${failed}장은 열 수 없어 넣지 못했습니다.`;
+  };
+  box.append(head, text, list, add, input);
   return box;
 }
 $('title').oninput = e => { report().title = e.target.value; changed(); };
@@ -188,11 +261,11 @@ $('author').oninput = e => { state.author = e.target.value; changed(); };
 $('date').oninput = e => { date = e.target.value; };
 $('addTopic').onclick = () => {
   const topics = report().topics;
-  topics.push({ name: '', text: '' });
+  topics.push({ name: '', text: '', photos: [] });
   changed(); renderForm();
   $('topic-' + (topics.length - 1)).focus();
 };
-$('clear').onclick = () => undoable('내용을 지웠습니다.', () => report().topics.forEach(t => t.text = ''));
+$('clear').onclick = () => undoable('내용과 사진을 지웠습니다.', () => report().topics.forEach(t => { t.text = ''; t.photos = []; }));
 
 // ---- 이미지 그리기 ----
 const W = 1080, PAD = 76;
@@ -237,8 +310,8 @@ function layout() {
   y += 50;
 
   const topics = report().topics
-    .map(t => ({ name: t.name.trim(), text: t.text.replace(/^\s*\n/, '').trimEnd() }))
-    .filter(t => t.name || t.text);
+    .map(t => ({ name: t.name.trim(), text: t.text.replace(/^\s*\n/, '').trimEnd(), photos: t.photos.map(id => photos.get(id)).filter(Boolean) }))
+    .filter(t => t.name || t.text || t.photos.length);
   if (!topics.length) { block(['내용을 입력하면 여기에 표시됩니다.'], PAD, 38, false, '#767676', 58); y += 30; }
   topics.forEach((t, n) => {
     if (n) y += 22;
@@ -258,6 +331,15 @@ function layout() {
       font(40, bold); block(wrap(line, inner), PAD, 40, bold, '#111', 58);
       y += 6;
     }
+    // 사진은 두 장씩 나란히, 자르지 않고 높이를 맞춤
+    if (t.photos.length) y += 14;
+    for (let i = 0; i < t.photos.length; i += 2) {
+      const row = t.photos.slice(i, i + 2), gap = 16, ratio = p => p.naturalWidth / p.naturalHeight;
+      const h = Math.round(Math.min(900, (inner - gap * (row.length - 1)) / row.reduce((sum, p) => sum + ratio(p), 0)));
+      let x = PAD; const at = y;
+      for (const p of row) { const left = x, w = h * ratio(p); ops.push(() => ctx.drawImage(p, left, at, w, h)); x += w + gap; }
+      y += h + gap;
+    }
     y += 32;
   });
   return { ops, height: Math.ceil(y + 34) };
@@ -265,7 +347,9 @@ function layout() {
 
 function draw() {
   const { ops, height } = layout();
-  canvas.width = W; canvas.height = height;
+  const k = Math.min(1, Math.sqrt(16e6 / (W * height))); // 아이폰이 그릴 수 있는 크기를 넘지 않게
+  canvas.width = Math.round(W * k); canvas.height = Math.round(height * k);
+  ctx.scale(k, k);
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, height);
   ctx.textBaseline = 'top';
   ops.forEach(op => op());
@@ -277,10 +361,11 @@ const HOLD = '이미지를 길게 눌러 공유하거나 저장할 수도 있습
 let file = null;
 $('make').onclick = () => {
   draw();
-  const url = canvas.toDataURL('image/png');
+  const type = report().topics.some(t => t.photos.length) ? 'image/jpeg' : 'image/png'; // 사진이 있으면 용량이 작은 형식
+  const url = canvas.toDataURL(type, .92);
   const bytes = Uint8Array.from(atob(url.split(',')[1]), c => c.charCodeAt(0));
-  const name = `${(report().title.trim() || '보고').replace(/[\\/:*?"<>|]/g, '_')}_${date || today()}.png`;
-  file = new File([bytes], name, { type: 'image/png' });
+  const name = `${(report().title.trim() || '보고').replace(/[\\/:*?"<>|]/g, '_')}_${date || today()}.${type === 'image/jpeg' ? 'jpg' : 'png'}`;
+  file = new File([bytes], name, { type });
   $('shot').src = url;
   $('share').hidden = !navigator.canShare?.({ files: [file] });
   $('status').textContent = HOLD;
@@ -293,7 +378,7 @@ $('share').onclick = async () => {
 };
 $('copy').onclick = async () => {
   try {
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': file })]);
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': new Promise((ok, no) => canvas.toBlob(b => b ? ok(b) : no(new Error('png')), 'image/png')) })]);
     $('status').textContent = '복사했습니다. 카톡 입력창을 길게 눌러 붙여넣으세요.';
   } catch (e) { $('status').textContent = '복사하지 못했습니다. ' + HOLD; }
 };
@@ -345,6 +430,8 @@ $('stop').onclick = () => $('reading').close();
 try { const s = JSON.parse(localStorage.getItem(KEY)); if (s?.reports) state = { ...s, type: TYPES[s.type] ? s.type : '업무' }; } catch (e) {}
 renderForm();
 
+loadPhotos().catch(() => {});
+
 // ---- 최신 화면 유지 ----
 // 홈 화면에 추가한 앱은 닫아도 예전 화면이 남아 있을 수 있어, 다시 열 때마다 확인
 async function refresh() {
@@ -357,7 +444,7 @@ async function refresh() {
     const res = await fetch(location.pathname, { cache: 'reload' });
     const latest = res.ok && res.headers.get('last-modified');
     if (!latest || Date.parse(latest) <= Date.parse(document.lastModified)) return;
-    if (document.querySelector('dialog[open]') || date !== today()) return; // 작업 중이면 다음에
+    if (picking || document.querySelector('dialog[open]') || date !== today()) return; // 작업 중이면 다음에
     if (sessionStorage.getItem('refreshed') === latest) return; // 반복 새로고침 방지
     sessionStorage.setItem('refreshed', latest);
     location.reload();
