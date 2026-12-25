@@ -37,6 +37,16 @@ label{display:block;font-size:14px;color:var(--soft);margin-bottom:4px}
 .head{display:flex;align-items:center}
 .head input{flex:1;font-weight:700;border:0;background:none;padding:0;min-height:44px}
 .head button{border:0;background:none;color:var(--soft);font-size:14px;padding:0 6px;min-width:48px}
+.symbolLabel{font-size:14px;color:var(--soft);margin:0 0 4px}
+#symbols{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;margin-bottom:18px}
+#symbols button{padding:4px 0}
+#symbols [aria-pressed=true]{border:2px solid var(--ink)}
+.topic{margin-bottom:22px}
+.topicHead{display:flex;align-items:center;gap:8px;background:light-dark(#eef0f2,#2a2e33);border-radius:8px;padding:6px 4px 6px 12px;margin-bottom:8px}
+.topicHead span{font-size:20px;color:light-dark(#d3202f,#ff7b7b)}
+.topicHead input{flex:1;font-weight:700}
+.topicHead button,.more{border:0;background:none;color:var(--soft);font-size:14px;padding:0 8px}
+.more{padding:0}
 .row{display:flex;gap:8px}.row button{flex:1}
 .bar{position:sticky;bottom:0;background:var(--bg);border-top:1px solid var(--line);padding:10px 16px}
 .bar .main{display:block;width:100%;max-width:528px;margin:0 auto}
@@ -48,7 +58,7 @@ dialog{border:0;background:var(--bg);color:var(--ink)}
 #reading h2{font-size:19px;margin:0 0 8px}#steps{margin:0 0 14px;padding-left:22px}#steps li{margin-bottom:4px}
 #paste,#open{width:100%}#pasteStatus{font-size:15px;margin:8px 0 12px}
 #reading::backdrop{background:rgba(0,0,0,.55)}
-#found{overflow:auto;margin-bottom:10px}#target{margin-bottom:14px}
+#found{overflow:auto;margin-bottom:10px}#target{margin-bottom:14px}#pasteTopic{margin-bottom:10px}
 button:disabled{opacity:.45;cursor:default}
 #photo{margin-bottom:18px}
 #photoStatus{font-size:15px;margin:8px 0 0}#photoStatus:empty{display:none}
@@ -74,8 +84,10 @@ button:disabled{opacity:.45;cursor:default}
     <p id="photoStatus" role="status"></p>
   </div>
   <p class="hint">한 줄에 하나씩 적으세요. 빈 항목은 이미지에 나오지 않습니다.</p>
+  <p class="symbolLabel" id="symbolLabel">주제 앞 기호</p>
+  <div id="symbols" role="group" aria-labelledby="symbolLabel"></div>
   <div id="sections"></div>
-  <div class="row"><button id="add">항목 추가</button><button id="clear">내용 지우기</button></div>
+  <div class="row"><button id="addTopic">주제 추가</button><button id="clear">내용 지우기</button></div>
 </main>
 <div class="bar">
   <div id="undo" role="status" hidden><span id="undoText"></span><button id="undoBtn">되돌리기</button></div>
@@ -88,6 +100,7 @@ button:disabled{opacity:.45;cursor:default}
   <p id="pasteStatus" role="status"></p>
   <label for="found">가져온 글 (틀린 글자를 고치세요)</label>
   <textarea id="found" rows="6"></textarea>
+  <div id="topicPick"><label for="pasteTopic">넣을 주제</label><select id="pasteTopic"></select></div>
   <label for="target">넣을 항목</label>
   <select id="target"></select>
   <div class="row"><button id="stop">취소</button><button id="insert" class="main" disabled>항목에 넣기</button></div>
@@ -110,11 +123,17 @@ const TYPES = {
 };
 const KEY = 'katalk-report-v1';
 const today = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
+const SYMBOLS = ['■', '★', '◆', '●', '※', '🚨'];
 const fresh = type => ({ title: TYPES[type].title, sections: TYPES[type].sections.map(([name, hint]) => ({ name, hint, text: '' })) });
 let state = { type: '업무', author: '', reports: {} };
 let opened = today(), date = opened; // 날짜는 항상 오늘로 시작
 let undo = null;
-const report = () => state.reports[state.type] ||= fresh(state.type);
+function report() {
+  const r = state.reports[state.type] ||= fresh(state.type);
+  if (!r.topics) { r.topics = [{ name: '', sections: r.sections }]; delete r.sections; } // 주제가 없던 이전 저장 내용
+  r.symbol ||= SYMBOLS[0];
+  return r;
+}
 
 function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
 const changed = () => { undo = null; $('undo').hidden = true; save(); };
@@ -140,32 +159,66 @@ function renderForm() {
   $('title').value = report().title;
   $('author').value = state.author;
   $('date').value = date;
-  $('sections').replaceChildren(...report().sections.map((s, i) => {
-    const box = document.createElement('div'); box.className = 'section';
-    const head = document.createElement('div'); head.className = 'head';
-    const name = document.createElement('input');
-    name.id = 'name-' + i; name.value = s.name; name.setAttribute('aria-label', '항목 이름');
-    const del = document.createElement('button');
-    del.textContent = '삭제'; del.setAttribute('aria-label', s.name + ' 항목 삭제');
-    const text = document.createElement('textarea');
-    text.id = 'text-' + i; text.value = s.text; text.placeholder = s.hint || ''; text.rows = 2;
-    text.setAttribute('aria-label', s.name + ' 내용');
-    name.oninput = () => { s.name = name.value; changed(); };
-    text.oninput = () => { s.text = text.value; fit(text); changed(); };
-    del.onclick = () => undoable('항목을 삭제했습니다.', () => report().sections.splice(i, 1));
-    head.append(name, del); box.append(head, text);
-    return box;
+  $('symbols').replaceChildren(...SYMBOLS.map(symbol => {
+    const b = document.createElement('button');
+    b.textContent = symbol; b.setAttribute('aria-pressed', symbol === report().symbol);
+    b.onclick = () => { report().symbol = symbol; changed(); renderForm(); };
+    return b;
   }));
+  $('sections').replaceChildren(...report().topics.map(topicForm));
   document.querySelectorAll('#sections textarea').forEach(fit);
+}
+function topicForm(topic, t) {
+  const box = document.createElement('div'); box.className = 'topic';
+  const head = document.createElement('div'); head.className = 'topicHead';
+  const symbol = document.createElement('span'); symbol.textContent = report().symbol;
+  const name = document.createElement('input');
+  name.id = 'topic-' + t; name.value = topic.name; name.placeholder = '주제 (예: LEAK)';
+  name.setAttribute('aria-label', '주제 이름');
+  name.oninput = () => { topic.name = name.value; changed(); };
+  head.append(symbol, name);
+  if (report().topics.length > 1) {
+    const del = document.createElement('button');
+    del.textContent = '주제 삭제';
+    del.onclick = () => undoable('주제를 삭제했습니다.', () => report().topics.splice(t, 1));
+    head.append(del);
+  }
+  const more = document.createElement('button');
+  more.className = 'more'; more.textContent = '+ 항목 추가';
+  more.onclick = () => {
+    topic.sections.push({ name: '새 항목', hint: '', text: '' }); changed(); renderForm();
+    $(`name-${t}-${topic.sections.length - 1}`).select();
+  };
+  box.append(head, ...topic.sections.map((s, i) => sectionForm(topic, s, t, i)), more);
+  return box;
+}
+function sectionForm(topic, s, t, i) {
+  const box = document.createElement('div'); box.className = 'section';
+  const head = document.createElement('div'); head.className = 'head';
+  const name = document.createElement('input');
+  name.id = `name-${t}-${i}`; name.value = s.name; name.setAttribute('aria-label', '항목 이름');
+  const del = document.createElement('button');
+  del.textContent = '삭제'; del.setAttribute('aria-label', s.name + ' 항목 삭제');
+  const text = document.createElement('textarea');
+  text.id = `text-${t}-${i}`; text.value = s.text; text.placeholder = s.hint || ''; text.rows = 1;
+  text.setAttribute('aria-label', [topic.name, s.name, '내용'].filter(Boolean).join(' '));
+  name.oninput = () => { s.name = name.value; changed(); };
+  text.oninput = () => { s.text = text.value; fit(text); changed(); };
+  del.onclick = () => undoable('항목을 삭제했습니다.', () => topic.sections.splice(i, 1));
+  head.append(name, del); box.append(head, text);
+  return box;
 }
 $('title').oninput = e => { report().title = e.target.value; changed(); };
 $('author').oninput = e => { state.author = e.target.value; changed(); };
 $('date').oninput = e => { date = e.target.value; };
-$('add').onclick = () => {
-  report().sections.push({ name: '새 항목', hint: '', text: '' }); changed(); renderForm();
-  $('name-' + (report().sections.length - 1)).select();
+$('addTopic').onclick = () => {
+  const topics = report().topics;
+  const names = topics.length ? topics[topics.length - 1].sections : [];
+  topics.push({ name: '', sections: names.map(s => ({ name: s.name, hint: '', text: '' })) });
+  changed(); renderForm();
+  $('topic-' + (topics.length - 1)).focus();
 };
-$('clear').onclick = () => undoable('내용을 지웠습니다.', () => report().sections.forEach(s => s.text = ''));
+$('clear').onclick = () => undoable('내용을 지웠습니다.', () => report().topics.forEach(t => t.sections.forEach(s => s.text = '')));
 
 // ---- 이미지 그리기 ----
 const W = 1080, PAD = 76;
@@ -189,7 +242,9 @@ function wrap(text, width) {
   return lines;
 }
 // "매출: 100만원"은 이름/값으로 나눔. "14:00 회의"나 주소(https://)는 그대로 둠
+const MARK = /^[■□★☆◆◇●○▶▷▣※🔴🚨]/u; // 기호로 시작하는 줄은 작은 제목으로 표시
 function pair(line) {
+  if (MARK.test(line)) return null;
   const m = line.match(/^([^:：]{1,14})[:：](?!\/\/)\s*(.+)$/);
   return m && !(/\d$/.test(m[1]) && /^\d/.test(m[2])) ? [m[1].trim(), m[2].trim()] : null;
 }
@@ -213,8 +268,25 @@ function layout() {
   const rule = y; ops.push(() => { ctx.fillStyle = '#111'; ctx.fillRect(PAD, rule, inner, 4); });
   y += 50;
 
-  const filled = report().sections.filter(s => s.text.trim());
-  if (!filled.length) { block(['내용을 입력하면 여기에 표시됩니다.'], PAD, 38, false, '#767676', 58); y += 30; }
+  const topics = report().topics
+    .map(t => ({ name: t.name.trim(), filled: t.sections.filter(s => s.text.trim()) }))
+    .filter(t => t.name || t.filled.length);
+  if (!topics.length) { block(['내용을 입력하면 여기에 표시됩니다.'], PAD, 38, false, '#767676', 58); y += 30; }
+  topics.forEach((t, n) => {
+    if (n) y += 22;
+    if (t.name) {
+      const symbol = report().symbol; font(48, true);
+      const x = PAD + 24 + ctx.measureText(symbol).width + 18, rows = wrap(t.name, W - PAD - 24 - x);
+      const at = y, h = rows.length * 62 + 26;
+      ops.push(() => { ctx.fillStyle = '#eef0f2'; ctx.fillRect(PAD, at, inner, h); });
+      y += 18; const top = y;
+      block([symbol], PAD + 24, 48, true, '#d3202f', 62);
+      y = top; block(rows, x, 48, true, '#111', 62);
+      y = at + h + 30;
+    } else if (n) { const at = y - 22; ops.push(() => { ctx.fillStyle = '#111'; ctx.fillRect(PAD, at, inner, 3); }); y += 22; }
+    drawSections(t.filled);
+  });
+  function drawSections(filled) {
   filled.forEach((s, i) => {
     if (i) { const at = y; ops.push(() => { ctx.fillStyle = '#ddd'; ctx.fillRect(PAD, at, inner, 2); }); y += 40; }
     if (s.name.trim()) { font(42, true); block(wrap(s.name.trim(), inner), PAD, 42, true, '#1f5fbf', 60); y += 10; }
@@ -223,7 +295,8 @@ function layout() {
     const col = Math.max(0, ...rows.map(r => pair(r) ? ctx.measureText(pair(r)[0]).width : 0)) + 44;
     for (const r of rows) {
       const p = pair(r);
-      if (p) {
+      if (MARK.test(r)) { font(40, true); block(wrap(r, inner), PAD, 40, true, '#111', 58); }
+      else if (p) {
         const top = y;
         block([p[0]], PAD, 40, false, '#666', 58);
         y = top; font(40, true);
@@ -236,6 +309,7 @@ function layout() {
     }
     y += 32;
   });
+  }
   return { ops, height: Math.ceil(y + 34) };
 }
 
@@ -305,7 +379,7 @@ function split(text, names) {
 }
 let picked = false; // 넣을 항목을 직접 골랐는지
 function updateTarget() {
-  const names = report().sections.map(s => s.name), text = $('found').value, before = $('target').value;
+  const names = report().topics[$('pasteTopic').value].sections.map(s => s.name), text = $('found').value, before = $('target').value;
   const { headed } = split(text, names);
   $('target').replaceChildren(
     ...(headed ? [new Option('항목 이름에 맞춰 나누기', 'auto')] : []),
@@ -317,7 +391,7 @@ function updateTarget() {
 
 function insert(text, target) {
   undoable('사진 글을 넣었습니다.', () => {
-    const list = report().sections, known = [...list];
+    const list = report().topics[$('pasteTopic').value].sections, known = [...list];
     const { parts } = target === 'auto' ? split(text, known.map(s => s.name))
       : { parts: lines(text).map(line => ({ at: target === 'new' ? -1 : +target, line })) };
     let extra = null;
@@ -330,6 +404,9 @@ function insert(text, target) {
 }
 $('open').onclick = () => {
   $('found').value = ''; $('pasteStatus').textContent = ''; picked = false;
+  const topics = report().topics;
+  $('pasteTopic').replaceChildren(...topics.map((t, i) => new Option(t.name.trim() || `${i + 1}번째 주제`, i)));
+  $('topicPick').hidden = topics.length < 2;
   updateTarget(); $('reading').showModal();
 };
 $('paste').onclick = async () => {
@@ -343,6 +420,7 @@ $('paste').onclick = async () => {
   }
 };
 $('found').oninput = updateTarget;
+$('pasteTopic').onchange = () => { picked = false; updateTarget(); };
 $('target').onchange = () => { picked = true; };
 $('insert').onclick = () => {
   insert($('found').value, $('target').value);
