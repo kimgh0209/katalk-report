@@ -3,15 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>카톡보고</title>
+<title>이천사업소 업무&amp;이슈 보고</title>
 <meta name="description" content="항목만 입력하면 흰 배경의 보고 이미지를 만들어 카카오톡으로 보내는 도구">
 <meta name="robots" content="noindex">
-<meta name="apple-mobile-web-app-title" content="카톡보고">
+<meta name="apple-mobile-web-app-title" content="이천사업소 보고">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fff,#16181a);--ink:light-dark(#17191c,#f1f2f3);--soft:light-dark(#5b6269,#a9b0b7);--line:light-dark(#c9ced3,#454b51);--field:light-dark(#fff,#202327)}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",sans-serif;overflow-x:clip}
 main{max-width:560px;margin:0 auto;padding:18px 16px 24px}
+.company{font-size:16px;font-weight:700;margin:0 0 2px}
 h1{font-size:24px;line-height:1.2;margin:0 0 14px}
 button,input,textarea,select{font:inherit;color:inherit}
 button{min-height:46px;border:1px solid var(--line);border-radius:8px;background:var(--field);padding:8px 14px;cursor:pointer}
@@ -20,11 +21,13 @@ textarea{display:block;resize:none;overflow:hidden}
 ::placeholder{color:var(--soft);opacity:1}
 :focus-visible{outline:2px solid light-dark(#1f5fbf,#8db8ff);outline-offset:1px}
 label{display:block;font-size:14px;color:var(--soft);margin-bottom:4px}
-#types{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:18px}
+#types{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-bottom:18px}
 #types button{padding:8px 2px}
 #types [aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--bg);font-weight:700}
 .meta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:18px}
 .meta .wide{grid-column:1/-1}
+.meta input{display:block;height:48px;margin:0;-webkit-appearance:none;appearance:none}
+#date::-webkit-date-and-time-value{text-align:start;margin:0}
 .hint{font-size:14px;color:var(--soft);margin:0 0 8px}
 .section{margin-bottom:10px}
 .head{display:flex;align-items:center}
@@ -53,7 +56,8 @@ dialog{border:0;background:var(--bg);color:var(--ink)}
 </head>
 <body>
 <main>
-  <h1>카톡보고</h1>
+  <p class="company">SK이노베이션 E&amp;S</p>
+  <h1>이천사업소 업무&amp;이슈 보고</h1>
   <div id="types"></div>
   <div class="meta">
     <div class="wide"><label for="title">제목</label><input id="title"></div>
@@ -102,8 +106,6 @@ dialog{border:0;background:var(--bg);color:var(--ink)}
 const $ = id => document.getElementById(id);
 const TYPES = {
   '업무': { title: '일일 업무보고', sections: [['금일 업무', '예) 거래처 미팅 완료'], ['진행 중', '예) 견적서 작성: 80%'], ['내일 계획', ''], ['특이사항', '']] },
-  '현장': { title: '현장 작업보고', sections: [['현장 개요', '예) 현장명: OO현장\n예) 투입 인원: 5명'], ['작업 내용', ''], ['내일 작업', ''], ['안전 / 특이사항', '']] },
-  '매출': { title: '매출 보고', sections: [['매출 현황', '예) 금일 매출: 000만원\n예) 목표 달성률: 00%'], ['주요 내용', ''], ['향후 계획', '']] },
   '이슈': { title: '이슈 보고', sections: [['상황', ''], ['원인', ''], ['조치 내용', ''], ['향후 계획', '']] }
 };
 const KEY = 'katalk-report-v1';
@@ -113,7 +115,6 @@ let state = { type: '업무', author: '', reports: {} };
 let date = today(); // 날짜는 항상 오늘로 시작
 let undo = null;
 const report = () => state.reports[state.type] ||= fresh(state.type);
-const usable = s => s && TYPES[s.type] && s.reports;
 
 function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
 const changed = () => { undo = null; $('undo').hidden = true; save(); };
@@ -387,7 +388,7 @@ $('camera').onchange = $('album').onchange = e => readPhoto(e.target);
 $('stop').onclick = () => cancel();
 $('reading').oncancel = e => { e.preventDefault(); cancel(); };
 
-try { const s = JSON.parse(localStorage.getItem(KEY)); if (usable(s)) state = s; } catch (e) {}
+try { const s = JSON.parse(localStorage.getItem(KEY)); if (s?.reports) state = { ...s, type: TYPES[s.type] ? s.type : '업무' }; } catch (e) {}
 renderForm();
 }
 </script>
